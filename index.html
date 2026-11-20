@@ -91,7 +91,6 @@
 
       isMobile = vw < 640;
 
-      // กำหนดขนาดความสูงของตัวอักษรตามอุปกรณ์ แล้วคำนวณจำนวนแถวและคอลัมน์ให้เต็ม 100% ของหน้าจอ
       const targetFontH = isMobile ? 11.5 : (vw < 1024 ? 13 : 14);
       const charRatio = 0.61;
 
@@ -118,17 +117,18 @@
 
     const CHARS = ".,-~:;=!*#$@%&MW";
 
-    // ตัวแปรควบคุมผ่านเมาส์และระบบสัมผัส (Mouse & Touch)
+    // ตั้งค่าความเร็วเริ่มต้นให้หมุนตามเข็มนาฬิกา (Clockwise)
+    const DEFAULT_SPIN = -0.55;
     let targetTilt = 0.12;
     let currentTilt = 0.12;
-    let manualSpinSpeed = 0.55;
+    let manualSpinSpeed = DEFAULT_SPIN;
     let angle = 0;
     let pulseWaveY = -999;
 
     function updatePointerControl(clientX, clientY) {
       const nx = (clientX / window.innerWidth) * 2 - 1;
       const ny = (clientY / window.innerHeight) * 2 - 1;
-      manualSpinSpeed = nx * 1.8;
+      manualSpinSpeed = -nx * 1.8;
       targetTilt = 0.12 + ny * 0.35;
     }
 
@@ -137,7 +137,7 @@
     });
 
     window.addEventListener('mouseleave', () => {
-      manualSpinSpeed = 0.55;
+      manualSpinSpeed = DEFAULT_SPIN;
       targetTilt = 0.12;
     });
 
@@ -169,7 +169,7 @@
       if (!touchMoved) {
         pulseWaveY = -24;
       }
-      manualSpinSpeed = 0.55;
+      manualSpinSpeed = DEFAULT_SPIN;
       targetTilt = 0.12;
     });
 
@@ -177,7 +177,7 @@
       pulseWaveY = -24;
     });
 
-    // เกล็ดหิมะ 3D (กระจายกว้างขึ้นให้คลุมจอไวด์สกรีน)
+    // เกล็ดหิมะ 3D
     const snowflakes = Array.from({ length: 150 }, () => ({
       x: (Math.random() - 0.5) * 95,
       y: (Math.random() - 0.5) * 60,
@@ -222,7 +222,6 @@
       const denom = viewerDist + rz;
       if (denom <= 5) return;
 
-      // ปรับขนาดวัตถุให้พอดีกับความสูง/ความกว้างของหน้าจอ
       const fitScale = Math.min(COLS / 76, ROWS / 62);
       const scale = (fov / denom) * fitScale;
 
@@ -358,7 +357,7 @@
       const buffer = new Array(COLS * ROWS).fill(null);
       const zBuffer = new Array(COLS * ROWS).fill(Infinity);
 
-      // A. แสงเหนือ (เต็มความกว้างหน้าจอ)
+      // A. แสงเหนือ
       const auroraChars = ['~', ':', '-', '=', '+'];
       for (let c = 0; c < COLS; c++) {
         const wave1 = Math.sin(c * 0.07 + elapsed * 0.9) * 3.2;
@@ -433,7 +432,7 @@
       }
       drawSantaSleigh(buffer, zBuffer, elapsed, currentTilt);
 
-      // E. ทิวเขาหิมะไกลๆ (ขยายรัศมีคลุมเต็มจอไวด์สกรีน)
+      // E. ทิวเขาหิมะไกลๆ
       for (let a = 0; a < Math.PI * 2; a += 0.02) {
         const dist = 54;
         const mx = Math.cos(a) * dist;
@@ -498,7 +497,7 @@
       let activeLights = 0;
       const maxBuildY = -22 + buildProgress * 49;
 
-      // 2. ลานหิมะ 3D (แผ่กว้างเต็มจอ)
+      // 2. ลานหิมะ 3D
       for (let r = 3; r <= 52; r += 1.8) {
         const step = Math.max(0.07, 0.35 / (r * 0.12));
         for (let a = 0; a < Math.PI * 2; a += step) {
@@ -778,7 +777,7 @@
       ctx.fillStyle = '#1e293b';
       ctx.fillText("─".repeat(Math.max(10, COLS - 4)), 2 * cellW, (ROWS - 3.0) * cellH);
 
-      const deg = (((angle * 180) / Math.PI) % 360 + 360) % 360;
+      const deg = (((-angle * 180) / Math.PI) % 360 + 360) % 360;
       const hudLeft1 = isMobile
         ? `ROT ${deg.toFixed(0).padStart(3, '0')}°  LIGHTS ${activeLights}`
         : `ROTATION ${deg.toFixed(1).padStart(5, '0')}°   LIGHTS ${String(activeLights).padStart(3, '0')}`;
