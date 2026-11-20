@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D ASCII Christmas Tree — Santa Flight Edition</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background: radial-gradient(circle at center, #0d1526 0%, #030508 100%);
+      color: #c8d1d9;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none;
+    }
+    body:active {
+      cursor: grabbing;
+    }
+    .crt-wrapper {
+      position: relative;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(6, 10, 18, 0.9);
+      border: 1px solid rgba(56, 189, 248, 0.15);
+      box-shadow:
+        0 0 60px rgba(0, 0, 0, 0.95),
+        inset 0 0 35px rgba(16, 185, 129, 0.06);
+    }
+    /* เส้น Scanline สไตล์จอ CRT */
+    .crt-wrapper::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 14px;
+      background: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 2px,
+        rgba(0, 0, 0, 0.22) 3px,
+        rgba(0, 0, 0, 0.22) 4px
+      );
+      pointer-events: none;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="crt-wrapper">
+    <canvas id="asciiCanvas"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('asciiCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const COLS = 98;
+    const ROWS = 66;
+    let cellW = 9;
+    let cellH = 14;
+
+    function resize() {
+      const scale = Math.min(
+        (window.innerWidth - 40) / (COLS * 8.5),
+        (window.innerHeight - 40) / (ROWS * 13.5)
+      );
+      cellW = Math.max(6, Math.floor(8.5 * scale));
+      cellH = Math.max(10, Math.floor(13.5 * scale));
+      canvas.width = COLS * cellW;
+      canvas.height = ROWS * cellH;
+      ctx.font = `bold ${cellH}px "Courier New", monospace`;
+      ctx.textBaseline = 'top';
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const CHARS = ".,-~:;=!*#$@%&MW";
+
+    // ตัวแปรควบคุมผ่านเมาส์ (Interactive)
+    let targetTilt = 0.12;
+    let currentTilt = 0.12;
+    let manualSpinSpeed = 0.55;
+    let angle = 0;
+    let pulseWaveY = -999;
+
+    window.addEventListener('mousemove', (e) => {
+      const nx = (e.clientX / window.innerWidth) * 2 - 1;
+      const ny = (e.clientY / window.innerHeight) * 2 - 1;
+      manualSpinSpeed = nx * 1.8;
+      targetTilt = 0.12 + ny * 0.35;
+    });
+
+    window.addEventListener('mouseleave', () => {
+      manualSpinSpeed = 0.55;
+      targetTilt = 0.12;
+    });
+
+    window.addEventListener('click', () => {
+      pulseWaveY = -24;
+    });
+
+    // ดาวพื้นหลังบนท้องฟ้า
+    const bgStars = Array.from({ length: 170 }, () => ({
+      x: Math.floor(Math.random() * COLS),
+      y: Math.floor(Math.random() * (ROWS - 18)),
+      char: Math.random() > 0.78 ? '+' : (Math.random() > 0.45 ? '*' : '.'),
+      phase: Math.random() * Math.PI * 2,
+      speed: 1.2 + Math.random() * 2.5
+    }));
+
+    // เกล็ดหิมะ 3D
+    const snowflakes = Array.from({ length: 125 }, () => ({
+      x: (Math.random() - 0.5) * 68,
+      y: (Math.random() - 0.5) * 56,
+      z: (Math.random() - 0.5) * 68,
+      speedY: 2.2 + Math.random() * 3.0,
+      driftPhase: Math.random() * Math.PI * 2,
+      char: Math.random() > 0.65 ? '*' : (Math.random() > 0.3 ? '+' : '.')
+    }));
+
+    // ต้นสนขนาดเล็กในฉากหลัง
+    const bgTrees = Array.from({ length: 16 }, (_, i) => {
+      const theta = (i / 16) * Math.PI * 2 + (i % 3) * 0.25;
+      const dist = 26 + (i % 4) * 3.8;
+      return {
+        x: Math.cos(theta) * dist,
+        z: Math.sin(theta) * dist,
+        height: 7 + (i % 4) * 2.5,
+        radius: 2.6 + (i % 3) * 0.7
+      };
+    });
+
+    // เก็บละอองดาวหางเลื่อนซานต้า
+    const santaTrail = [];
+
+    function syInBounds(sy) {
+      return sy >= 1 && sy < ROWS - 5;
+    }
+
+    // ฟังก์ชันฉายจุด 3D -> 2D
+    function plotPoint(buffer, zBuffer, x3d, y3d, z3d, rotY, tiltX, char, color, glow = false, priority = 0) {
+      const cosY = Math.cos(rotY);
+      const sinY = Math.sin(rotY);
+      const rx = x3d * cosY - z3d * sinY;
+      const rz1 = x3d * sinY + z3d * cosY;
+
+      const cosX = Math.cos(tiltX);
+      const sinX = Math.sin(tiltX);
+      const ry = y3d * cosX - rz1 * sinX;
+      const rz = y3d * sinX + rz1 * cosX;
+
+      const fov = 58;
+      const viewerDist = 56;
+      const denom = viewerDist + rz;
+      if (denom <= 5) return;
+
+      const scale = fov / denom;
+      const screenX = Math.round(COLS / 2 + rx * scale * 1.15);
+      const screenY = Math.round(ROWS / 2 - ry * scale * 0.78 + 1);
+
+      if (screenX >= 1 && screenX < COLS - 1 && syInBounds(screenY)) {
+        const idx = screenY * COLS + screenX;
+        const depthScore = rz - priority * 0.6;
+        if (depthScore < zBuffer[idx]) {
+          zBuffer[idx] = depthScore;
+          buffer[idx] = { char, color, glow };
+        }
+      }
+    }
+
+    // ฟังก์ชันวาดขบวนซานตาคลอสและกวางเรนเดียร์ 3D บินผ่าน
+    function drawSantaSleigh(buffer, zBuffer, elapsed, currentTilt) {
+      // วงรอบการบินผ่านทุก 14 วินาที (บินจากซ้ายไปขวาแบบโค้งในพื้นที่ 3D)
+      const cycle = (elapsed % 14) / 14; // 0.0 -> 1.0
+      if (cycle > 0.85) return; // พักช่วงสั้นๆ ก่อนบินรอบถัดไป
+
+      const progress = cycle / 0.85;
+      const sx = -46 + progress * 92; // บินข้ามจากซ้าย (-46) ไปขวา (+46)
+      const sy = 19 + Math.sin(progress * Math.PI) * 7.5; // โค้งขึ้นเหนือยอดดาวและผ่านพระจันทร์
+      const sz = -10 + Math.cos(progress * Math.PI * 1.5) * 14; // มีมิติใกล้-ไกล (Z)
+
+      // ฟังก์ชันช่วยวางจุดเฉพาะส่วนของซานต้า (อิงมุมกล้อง tilt แต่ไม่หมุนตามต้นไม้)
+      const plotSanta = (lx, ly, lz, ch, col, glow = false, prio = 3.2) => {
+        // โคลงเคลงเบาๆ ตามจังหวะเหาะ
+        const bobY = Math.sin(elapsed * 5 + lx * 0.25) * 0.45;
+        plotPoint(buffer, zBuffer, sx + lx, sy + ly + bobY, sz + lz, 0, currentTilt, ch, col, glow, prio);
+      };
+
+      // บันทึกละอองดาวเวทมนตร์จากท้ายเลื่อน
+      if (Math.random() < 0.85) {
+        santaTrail.push({
+          x: sx - 5.5 + (Math.random() - 0.5) * 1.5,
+          y: sy + (Math.random() - 0.5) * 1.5,
+          z: sz + (Math.random() - 0.5) * 1.5,
+          life: 1.0,
+          char: Math.random() > 0.5 ? '*' : '+',
+          color: Math.random() > 0.4 ? '#fde047' : '#7dd3fc'
+        });
+      }
+
+      // 1. วาดเลื่อนหิมะของซานต้า (Sleigh)
+      // ฐานรางเลื่อนสีทอง (Runners)
+      for (let x = -5.5; x <= 1.5; x += 0.55) {
+        plotSanta(x, -1.6, -1.1, '=', '#facc15', true);
+        plotSanta(x, -1.6, 1.1, '=', '#facc15', true);
+      }
+      plotSanta(2.0, -1.1, -1.1, '/', '#facc15', true);
+      plotSanta(2.0, -1.1, 1.1, '/', '#facc15', true);
+
+      // ตัวเลื่อนสีแดง + ขอบทอง
+      for (let x = -5.0; x <= 0.8; x += 0.55) {
+        const backHeight = x < -3.0 ? 1.4 : 0.4;
+        for (let y = -1.1; y <= backHeight; y += 0.55) {
+          for (let z = -1.0; z <= 1.0; z += 1.0) {
+            const isTrim = y > backHeight - 0.4;
+            plotSanta(x, y, z, isTrim ? '~' : '#', isTrim ? '#fde047' : '#ef4444', isTrim);
+          }
+        }
+      }
+
+      // ถุงของขวัญใบใหญ่ด้านหลังเลื่อน
+      for (let dx = -1.0; dx <= 1.0; dx += 0.6) {
+        for (let dy = 0.2; dy <= 1.8; dy += 0.6) {
+          plotSanta(-3.6 + dx, dy, 0, '@', '#a16207', false);
+        }
+      }
+
+      // 2. วาดซานตาคลอส (Santa Claus)
+      plotSanta(-1.2, 0.8, 0, '#', '#dc2626', false); // ลำตัวชุดแดง
+      plotSanta(-1.2, 1.5, 0, '@', '#fed7aa', false); // ใบหน้า
+      plotSanta(-0.7, 1.2, 0, '*', '#ffffff', true);  // หนวดเคราขาว
+      plotSanta(-1.3, 2.1, 0, '^', '#ef4444', true);  // หมวกแดง
+      plotSanta(-1.8, 2.3, 0, 'o', '#ffffff', true);  // ปอมปอมปลายหมวก
+      // แขนซานต้าโบกมือขึ้น-ลง
+      const waveY = Math.sin(elapsed * 9) * 0.45;
+      plotSanta(-0.6, 1.3 + waveY, 0.8, '/', '#ef4444', false);
+
+      // 3. วาดสายบังเหียนสีทองเชื่อมไปยังกวางเรนเดียร์
+      for (let x = 1.0; x <= 14.5; x += 0.85) {
+        const sag = -Math.sin(((x - 1.0) / 13.5) * Math.PI) * 0.7;
+        plotSanta(x, 0.4 + sag, -0.6, '-', '#fef08a', false, 3.0);
+        plotSanta(x, 0.4 + sag, 0.6, '-', '#fef08a', false, 3.0);
+      }
+
+      // 4. วาดกวางเรนเดียร์ 3 ตัว (Reindeer Team)
+      const reindeerOffsets = [5.2, 9.8, 14.4];
+      reindeerOffsets.forEach((rx, idx) => {
+        const isRudolph = idx === 2; // ตัวหน้าสุดคือรูดอล์ฟ
+        const gallop = Math.sin(elapsed * 11 + idx * 1.4);
+
+        // ลำตัวกวาง
+        for (let bx = -1.2; bx <= 1.2; bx += 0.6) {
+          plotSanta(rx + bx, 0.2, 0, '%', '#b45309', false);
+        }
+        // คอและหัวกวาง
+        plotSanta(rx + 1.4, 0.8, 0, '#', '#b45309', false);
+        plotSanta(rx + 1.9, 1.2, 0, '@', '#d97706', false);
+
+        // เขากวาง
+        plotSanta(rx + 1.6, 1.8, -0.3, '\\', '#fef3c7', false);
+        plotSanta(rx + 1.6, 1.8, 0.3, '/', '#fef3c7', false);
+
+        // ขากวางขยับท่าวิ่งควบกลางอากาศ
+        const frontLegX = gallop * 0.6;
+        const backLegX = -gallop * 0.6;
+        plotSanta(rx + 1.0 + frontLegX, -0.6, 0.4, '/', '#92400e', false);
+        plotSanta(rx - 1.0 + backLegX, -0.6, -0.4, '\\', '#92400e', false);
+
+        // จมูกแดงเรืองแสงของรูดอล์ฟตัวหน้าสุด!
+        if (isRudolph) {
+          plotSanta(rx + 2.5, 1.2, 0, '@', '#ff2a2a', true, 4.2);
+          plotSanta(rx + 3.1, 1.2, 0, '+', '#fca5a5', true, 4.1);
+        }
+      });
+    }
+
+    let startTime = performance.now();
+    let lastTime = startTime;
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const elapsed = (now - startTime) / 1000;
+
+      angle += manualSpinSpeed * dt;
+      currentTilt += (targetTilt - currentTilt) * 0.08;
+
+      if (pulseWaveY > -100) {
+        pulseWaveY += 38 * dt;
+        if (pulseWaveY > 28) pulseWaveY = -999;
+      }
+
+      // ทำงานต่อเนื่องไม่รีเซ็ตลูป
+      const buildProgress = Math.min(1, elapsed / 5.2);
+      const decorProgress = Math.max(0, Math.min(1, (elapsed - 5.5) / 5.0));
+      const textProgress = Math.max(0, Math.min(1, (elapsed - 11.0) / 2.2));
+
+      const buffer = new Array(COLS * ROWS).fill(null);
+      const zBuffer = new Array(COLS * ROWS).fill(Infinity);
+
+      // ==========================================
+      // ฉากหลัง (SCENIC BACKGROUND)
+      // ==========================================
+
+      // A. แสงเหนือ (Aurora Borealis) พลิ้วไหวบนท้องฟ้า
+      const auroraChars = ['~', ':', '-', '=', '+'];
+      for (let c = 2; c < COLS - 2; c++) {
+        const wave1 = Math.sin(c * 0.08 + elapsed * 0.9) * 3.2;
+        const wave2 = Math.cos(c * 0.14 - elapsed * 0.6) * 2.0;
+        const centerRow = Math.round(9 + wave1 + wave2 - currentTilt * 10);
+
+        for (let offset = -3; offset <= 3; offset++) {
+          const r = centerRow + offset;
+          if (r < 2 || r > 24) continue;
+          const intensity = 1 - Math.abs(offset) / 3.5;
+          const shimmer = Math.sin(c * 0.25 + elapsed * 2.2 + offset) * 0.5 + 0.5;
+          if (shimmer * intensity > 0.32) {
+            const idx = r * COLS + c;
+            const ch = auroraChars[Math.floor((1 - intensity) * (auroraChars.length - 1))];
+            let col = '#064e3b';
+            if (offset < -1) col = '#312e81';
+            else if (intensity > 0.65) col = '#10b981';
+            else col = '#0e7490';
+
+            buffer[idx] = { char: ch, color: col, glow: intensity > 0.75 };
+          }
+        }
+      }
+
+      // B. ดาวบนท้องฟ้า
+      for (const s of bgStars) {
+        const twinkle = Math.sin(elapsed * s.speed + s.phase);
+        if (twinkle > -0.25) {
+          const idx = s.y * COLS + s.x;
+          const b = Math.floor(((twinkle + 1) / 2) * 150 + 55);
+          buffer[idx] = {
+            char: twinkle > 0.75 ? '+' : s.char,
+            color: `rgb(${b}, ${b + 15}, ${b + 35})`,
+            glow: twinkle > 0.85
+          };
+        }
+      }
+
+      // C. พระจันทร์เสี้ยว (Crescent Moon) มุมขวาบน
+      const moonCX = COLS - 16;
+      const moonCY = Math.max(5, Math.round(8 - currentTilt * 8));
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          const dMain = Math.sqrt((dx * 0.75) ** 2 + dy ** 2);
+          const dCut = Math.sqrt(((dx + 1.8) * 0.75) ** 2 + (dy + 0.4) ** 2);
+          if (dMain <= 3.1 && dCut > 2.5) {
+            const r = moonCY + dy;
+            const c = moonCX + dx;
+            if (r >= 1 && r < ROWS - 6 && c >= 1 && c < COLS - 1) {
+              buffer[r * COLS + c] = {
+                char: dMain > 2.5 ? ')' : '@',
+                color: '#fef08a',
+                glow: true
+              };
+            }
+          }
+        }
+      }
+
+      // D. ขบวนซานตาคลอส + ละอองดาวเวทมนตร์บินผ่านท้องฟ้า
+      for (let i = santaTrail.length - 1; i >= 0; i--) {
+        const p = santaTrail[i];
+        p.life -= dt * 0.9;
+        p.y -= dt * 0.8;
+        if (p.life <= 0) {
+          santaTrail.splice(i, 1);
+        } else {
+          const ch = p.life > 0.6 ? p.char : (p.life > 0.3 ? '+' : '·');
+          plotPoint(buffer, zBuffer, p.x, p.y, p.z, 0, currentTilt, ch, p.color, p.life > 0.5, 2.8);
+        }
+      }
+      drawSantaSleigh(buffer, zBuffer, elapsed, currentTilt);
+
+      // E. ทิวเขาหิมะไกลๆ (3D Mountain Horizon)
+      for (let a = 0; a < Math.PI * 2; a += 0.025) {
+        const dist = 46;
+        const mx = Math.cos(a) * dist;
+        const mz = Math.sin(a) * dist;
+        const ridge1 = Math.sin(a * 4) * 5.5 + Math.cos(a * 9) * 2.8;
+        const peakY = -12 + Math.max(0, ridge1 + 4.5);
+
+        for (let y = -22.5; y <= peakY; y += 0.9) {
+          const isSnowCap = y > peakY - 2.3;
+          plotPoint(
+            buffer,
+            zBuffer,
+            mx,
+            y,
+            mz,
+            angle * 0.35,
+            currentTilt,
+            isSnowCap ? '^' : '/',
+            isSnowCap ? '#64748b' : '#1e293b',
+            false,
+            -3
+          );
+        }
+      }
+
+      // F. ป่าสนจิ๋วในฉากหลัง (Background Mini Pines)
+      for (const tree of bgTrees) {
+        plotPoint(buffer, zBuffer, tree.x, -22, tree.z, angle, currentTilt, '|', '#3f2e21', false, -1.5);
+        for (let h = 0; h <= tree.height; h += 0.85) {
+          const frac = h / tree.height;
+          const r = Math.max(0.2, (1 - frac) * tree.radius);
+          for (let a = 0; a < Math.PI * 2; a += 0.55) {
+            const px = tree.x + Math.cos(a) * r;
+            const pz = tree.z + Math.sin(a) * r;
+            const isSnowTip = frac > 0.72;
+            plotPoint(
+              buffer,
+              zBuffer,
+              px,
+              -21 + h,
+              pz,
+              angle,
+              currentTilt,
+              isSnowTip ? '*' : '^',
+              isSnowTip ? '#475569' : '#0f392b',
+              false,
+              -1.5
+            );
+          }
+        }
+      }
+
+      // ==========================================
+      // ฉากหน้า & ต้นคริสต์มาสหลัก (FOREGROUND)
+      // ==========================================
+
+      // 1. เกล็ดหิมะ 3D ตกโปรยปราย
+      for (const f of snowflakes) {
+        f.y -= f.speedY * dt;
+        if (f.y < -23) f.y = 26;
+        const swayX = f.x + Math.sin(elapsed * 1.4 + f.driftPhase) * 1.5;
+        const swayZ = f.z + Math.cos(elapsed * 1.2 + f.driftPhase) * 1.5;
+        plotPoint(buffer, zBuffer, swayX, f.y, swayZ, angle * 0.3, currentTilt, f.char, '#bae6fd', false, -0.8);
+      }
+
+      let activeLights = 0;
+      const maxBuildY = -22 + buildProgress * 49;
+
+      // 2. ลานหิมะระลอกคลื่น 3D เต็มพื้น (Snow Ground Field)
+      for (let r = 3; r <= 40; r += 1.7) {
+        const step = Math.max(0.08, 0.35 / (r * 0.12));
+        for (let a = 0; a < Math.PI * 2; a += step) {
+          const x = Math.cos(a) * r;
+          const z = Math.sin(a) * r;
+          const waveY = -22.4 + Math.sin(r * 0.45 + a * 3) * 0.35;
+          const isInnerRing = r < 18;
+          plotPoint(
+            buffer,
+            zBuffer,
+            x,
+            waveY,
+            z,
+            angle,
+            currentTilt,
+            isInnerRing ? '~' : '.',
+            isInnerRing ? '#475569' : '#1e293b',
+            false,
+            -0.6
+          );
+        }
+      }
+
+      // 3. ลำต้น (Trunk)
+      for (let y = -22; y <= -16; y += 0.45) {
+        if (y > maxBuildY) continue;
+        for (let a = 0; a < Math.PI * 2; a += 0.2) {
+          const r = 2.5;
+          const x = Math.cos(a) * r;
+          const z = Math.sin(a) * r;
+          const shade = Math.sin(a + angle) > 0 ? '#' : ':';
+          plotPoint(buffer, zBuffer, x, y, z, angle, currentTilt, shade, '#7c4a2d');
+        }
+      }
+
+      // 4. พุ่มต้นคริสต์มาสแบบซ้อนชั้น (Tiered Conical Foliage)
+      const treeBottom = -16;
+      const treeTop = 21.5;
+      for (let y = treeBottom; y <= treeTop; y += 0.42) {
+        if (y > maxBuildY) break;
+
+        const normH = (y - treeBottom) / (treeTop - treeBottom);
+        const branchSaw = ((normH * 6) % 1);
+        const tierFlare = (1 - branchSaw) * 2.1 * (1 - normH * 0.55);
+        const baseR = (1 - normH) * 16.2;
+        const maxR = Math.max(0.35, baseR + tierFlare);
+
+        const stepAngle = Math.max(0.09, 0.42 / Math.max(1, maxR));
+        for (let a = 0; a < Math.PI * 2; a += stepAngle) {
+          const branchTips = Math.cos(a * 7 + Math.floor(normH * 6) * 1.1) * 0.75 * (1 - normH * 0.5);
+          const r = maxR + branchTips;
+          const x = Math.cos(a) * r;
+          const z = Math.sin(a) * r;
+
+          const worldNX = Math.cos(a + angle);
+          const worldNZ = Math.sin(a + angle);
+          const light = Math.max(0, Math.min(1, (-worldNZ * 0.72 + worldNX * 0.35 + 0.62)));
+
+          const isScanningEdge = Math.abs(y - maxBuildY) < 1.0 && buildProgress < 1;
+          const isPulseWave = Math.abs(y - pulseWaveY) < 1.3;
+
+          if (isScanningEdge || isPulseWave) {
+            plotPoint(buffer, zBuffer, x, y, z, angle, currentTilt, '@', '#ffffff', true, 2.5);
+          } else {
+            const charIdx = Math.floor(light * (CHARS.length - 1));
+            const rCol = Math.floor(10 + light * 32);
+            const gCol = Math.floor(85 + light * 165);
+            const bCol = Math.floor(45 + light * 75);
+            plotPoint(
+              buffer,
+              zBuffer,
+              x,
+              y,
+              z,
+              angle,
+              currentTilt,
+              CHARS[charIdx],
+              `rgb(${rCol},${gCol},${bCol})`,
+              light > 0.88
+            );
+          }
+        }
+      }
+
+      // 5. สายรุ้งเกลียวสีทอง + ไฟประดับหลากสี
+      if (decorProgress > 0) {
+        const garlandSteps = Math.floor(340 * decorProgress);
+        for (let i = 0; i < garlandSteps; i++) {
+          const t = i / 340;
+          const y = treeBottom + 0.8 + t * (treeTop - treeBottom - 1.5);
+          const normH = (y - treeBottom) / (treeTop - treeBottom);
+          const branchSaw = ((normH * 6) % 1);
+          const tierFlare = (1 - branchSaw) * 2.1 * (1 - normH * 0.55);
+          const r = (1 - normH) * 16.2 + tierFlare + 0.65;
+          const a = t * Math.PI * 2 * 4.5;
+
+          const x = Math.cos(a) * r;
+          const z = Math.sin(a) * r;
+          const shimmer = Math.sin(elapsed * 8 + i * 0.3) > 0.3;
+          plotPoint(
+            buffer,
+            zBuffer,
+            x,
+            y,
+            z,
+            angle,
+            currentTilt,
+            shimmer ? '*' : '~',
+            shimmer ? '#fef08a' : '#f59e0b',
+            shimmer,
+            1.6
+          );
+          activeLights++;
+        }
+
+        const palette = [
+          { on: '#ff3b30', off: '#5c1410' },
+          { on: '#38bdf8', off: '#0c3b54' },
+          { on: '#facc15', off: '#594808' },
+          { on: '#f472b6', off: '#591c3c' },
+          { on: '#ffffff', off: '#475569' }
+        ];
+        const totalOrnaments = Math.floor(64 * decorProgress);
+        for (let i = 0; i < totalOrnaments; i++) {
+          const normH = ((i * 0.6180339) % 0.90) + 0.05;
+          const y = treeBottom + normH * (treeTop - treeBottom);
+          const branchSaw = ((normH * 6) % 1);
+          const tierFlare = (1 - branchSaw) * 2.1 * (1 - normH * 0.55);
+          const r = (1 - normH) * 16.2 + tierFlare + 0.7;
+          const a = i * 2.39996;
+
+          const x = Math.cos(a) * r;
+          const z = Math.sin(a) * r;
+          const isOn = Math.sin(elapsed * 4.5 + i * 1.7) > -0.15;
+          const theme = palette[i % palette.length];
+
+          plotPoint(
+            buffer,
+            zBuffer,
+            x,
+            y,
+            z,
+            angle,
+            currentTilt,
+            isOn ? '@' : 'o',
+            isOn ? theme.on : theme.off,
+            isOn,
+            2.2
+          );
+          if (isOn) activeLights++;
+        }
+      }
+
+      // 6. ดาว 5 แฉกบนยอดต้นไม้
+      if (buildProgress > 0.9) {
+        const starCenterY = treeTop + 2.6;
+        const starCol = decorProgress > 0.3 ? '#fde047' : '#ffffff';
+
+        const points = 5;
+        const outerR = 3.2;
+        const innerR = 1.3;
+        for (let layer = 0; layer < 2; layer++) {
+          const rotOffset = layer === 1 ? Math.PI / 2 : 0;
+          for (let p = 0; p < points * 2; p++) {
+            const r1 = p % 2 === 0 ? outerR : innerR;
+            const r2 = (p + 1) % 2 === 0 ? outerR : innerR;
+            const a1 = (p * Math.PI) / points + Math.PI / 2;
+            const a2 = ((p + 1) * Math.PI) / points + Math.PI / 2;
+
+            for (let t = 0; t <= 1; t += 0.14) {
+              const px = (Math.cos(a1) * r1) * (1 - t) + (Math.cos(a2) * r2) * t;
+              const py = (Math.sin(a1) * r1) * (1 - t) + (Math.sin(a2) * r2) * t;
+              const x3 = layer === 0 ? px : 0;
+              const z3 = layer === 0 ? 0 : px;
+              plotPoint(buffer, zBuffer, x3, starCenterY + py, z3, angle + rotOffset * 0.1, currentTilt, '*', starCol, true, 3.5);
+            }
+          }
+        }
+        plotPoint(buffer, zBuffer, 0, starCenterY, 0, angle, currentTilt, '@', '#ffffff', true, 4);
+
+        if (decorProgress > 0.5) {
+          for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+            const dist = 4.6 + Math.sin(elapsed * 6 + a) * 0.8;
+            const rx = Math.cos(a) * dist;
+            const ry = starCenterY + Math.sin(a) * dist;
+            if (Math.sin(elapsed * 7 + a * 2) > 0) {
+              plotPoint(buffer, zBuffer, rx, ry, 0, angle, currentTilt, '+', '#fef9c3', true, 3.2);
+            }
+          }
+        }
+      }
+
+      // 7. กล่องของขวัญรอบฐานต้นไม้
+      if (decorProgress > 0.3) {
+        const gifts = [
+          { cx: -11.5, cz: 7.5, size: 3.1, box: '#3b82f6', ribbon: '#fde047' },
+          { cx: 11.5, cz: 6.5, size: 2.9, box: '#ef4444', ribbon: '#ffffff' },
+          { cx: -6.5, cz: -10.5, size: 2.7, box: '#10b981', ribbon: '#fda4af' },
+          { cx: 7.5, cz: -9.5, size: 3.1, box: '#ec4899', ribbon: '#fef08a' }
+        ];
+
+        for (const g of gifts) {
+          const s = g.size;
+          const topY = -22 + s * 1.65;
+          for (let gx = -s; gx <= s; gx += 0.55) {
+            for (let gy = -22; gy <= topY; gy += 0.55) {
+              for (let gz = -s; gz <= s; gz += 0.55) {
+                if (
+                  Math.abs(gx) > s - 0.6 ||
+                  Math.abs(gz) > s - 0.6 ||
+                  gy > topY - 0.6
+                ) {
+                  const isRibbon = Math.abs(gx) < 0.6 || Math.abs(gz) < 0.6;
+                  plotPoint(
+                    buffer,
+                    zBuffer,
+                    g.cx + gx,
+                    gy,
+                    g.cz + gz,
+                    angle,
+                    currentTilt,
+                    isRibbon ? '#' : '%',
+                    isRibbon ? g.ribbon : g.box,
+                    isRibbon,
+                    1.6
+                  );
+                }
+              }
+            }
+          }
+          plotPoint(buffer, zBuffer, g.cx, topY + 0.7, g.cz, angle, currentTilt, '&', g.ribbon, true, 1.8);
+        }
+      }
+
+      // 8. เรนเดอร์ลง Canvas พร้อมเอฟเฟกต์ Glow
+      ctx.fillStyle = '#050811';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let letterCount = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = buffer[r * COLS + c];
+          if (cell) {
+            ctx.fillStyle = cell.color;
+            if (cell.glow) {
+              ctx.shadowColor = cell.color;
+              ctx.shadowBlur = 8;
+            } else {
+              ctx.shadowBlur = 0;
+            }
+            ctx.fillText(cell.char, c * cellW, r * cellH);
+            letterCount++;
+          }
+        }
+      }
+      ctx.shadowBlur = 0;
+
+      // 9. ข้อความอวยพรและ HUD ด้านล่าง
+      if (textProgress > 0) {
+        const msg = "✦  M E R R Y   C H R I S T M A S  ✦";
+        const visibleChars = Math.floor(msg.length * textProgress);
+        const startCol = Math.floor((COLS - msg.length) / 2);
+
+        for (let i = 0; i < visibleChars; i++) {
+          const isStar = msg[i] === '✦';
+          const color = isStar ? '#fde047' : (i % 2 === 0 ? '#fb7185' : '#34d399');
+          ctx.fillStyle = color;
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 10;
+          ctx.fillText(msg[i], (startCol + i) * cellW, (ROWS - 4.2) * cellH);
+        }
+        ctx.shadowBlur = 0;
+      }
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillText("─".repeat(COLS - 4), 2 * cellW, (ROWS - 3.0) * cellH);
+
+      const deg = (((angle * 180) / Math.PI) % 360 + 360) % 360;
+      const hudLeft1 = `ROTATION ${deg.toFixed(1).padStart(5, '0')}°   LIGHTS ${String(activeLights).padStart(3, '0')}`;
+      const hudLeft2 = `ASCII GLYPHS ${letterCount.toLocaleString()}   TILT ${(currentTilt * 57.3).toFixed(0)}°`;
+
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(hudLeft1, 2 * cellW, (ROWS - 2.0) * cellH);
+      ctx.fillText(hudLeft2, 2 * cellW, (ROWS - 1.0) * cellH);
+
+      const hint = "[MOVE: SPIN/TILT]  [CLICK: PULSE]";
+      ctx.fillStyle = '#475569';
+      ctx.fillText(hint, (COLS - hint.length - 2) * cellW, (ROWS - 1.0) * cellH);
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
