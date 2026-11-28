@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3D ASCII Christmas Tree — Fullscreen Edition</title>
+  <title>3D ASCII Christmas Tree — Grand Fireworks Edition</title>
   <style>
     * {
       box-sizing: border-box;
@@ -125,6 +125,52 @@
     let angle = 0;
     let pulseWaveY = -999;
 
+    // ระบบพลุ 3D ASCII ขนาดใหญ่พิเศษ (Grand Fireworks) — อยู่ฉากหลังต้นไม้
+    const fireworks = [];
+    const fireworkPalettes = [
+      ['#ff3b30', '#ff9f1c', '#fde047', '#ffffff'], // แดงเพลิง-ส้ม-ทอง
+      ['#38bdf8', '#818cf8', '#22d3ee', '#f0f9ff'], // ฟ้าไซอัน-ม่วง-ขาว
+      ['#f472b6', '#fb7185', '#fde047', '#fff1f2'], // ชมพูโรสโกลด์-ทอง
+      ['#34d399', '#10b981', '#fef08a', '#ffffff'], // เขียวมรกต-ทอง
+      ['#c084fc', '#e879f9', '#38bdf8', '#ffffff']  // ม่วงนีออน-ฟ้า
+    ];
+
+    function launchFirework(customX = null) {
+      const spanX = Math.max(30, COLS * 0.45);
+      const x = customX !== null ? customX : (Math.random() - 0.5) * spanX * 2;
+      // ค่า Z อยู่ลึกด้านหลังต้นคริสต์มาส (25 ถึง 40)
+      const z = 25 + Math.random() * 15;
+      const palette = fireworkPalettes[Math.floor(Math.random() * fireworkPalettes.length)];
+      const patterns = ['chrysanthemum', 'willow', 'ring'];
+      const pattern = patterns[Math.floor(Math.random() * patterns.length)];
+
+      fireworks.push({
+        phase: 'launch',
+        pattern: pattern,
+        x: x,
+        y: -20,
+        z: z,
+        vx: (Math.random() - 0.5) * 3.5,
+        vy: 38 + Math.random() * 9,
+        targetY: 20 + Math.random() * 13, // ระเบิดสูงขึ้นเหนือยอดดาวให้เห็นเต็มลูก
+        flashLife: 0,
+        palette: palette,
+        trail: [],
+        sparks: []
+      });
+    }
+
+    function triggerInteractiveBurst(clientX = null) {
+      pulseWaveY = -24;
+      if (clientX !== null) {
+        const nx = (clientX / window.innerWidth) * 2 - 1;
+        const spanX = Math.max(30, COLS * 0.45);
+        launchFirework(nx * spanX);
+      } else {
+        launchFirework();
+      }
+    }
+
     function updatePointerControl(clientX, clientY) {
       const nx = (clientX / window.innerWidth) * 2 - 1;
       const ny = (clientY / window.innerHeight) * 2 - 1;
@@ -167,14 +213,14 @@
 
     window.addEventListener('touchend', () => {
       if (!touchMoved) {
-        pulseWaveY = -24;
+        triggerInteractiveBurst(touchStartX);
       }
       manualSpinSpeed = DEFAULT_SPIN;
       targetTilt = 0.12;
     });
 
-    window.addEventListener('click', () => {
-      pulseWaveY = -24;
+    window.addEventListener('click', (e) => {
+      triggerInteractiveBurst(e.clientX);
     });
 
     // เกล็ดหิมะ 3D
@@ -234,6 +280,186 @@
         if (depthScore < zBuffer[idx]) {
           zBuffer[idx] = depthScore;
           buffer[idx] = { char, color, glow };
+        }
+      }
+    }
+
+    // อัปเดตและวาดพลุ 3D ASCII ขนาดใหญ่ด้านหลังต้นไม้
+    function updateAndDrawFireworks(buffer, zBuffer, dt, elapsed, currentTilt) {
+      for (let i = fireworks.length - 1; i >= 0; i--) {
+        const fw = fireworks[i];
+
+        if (fw.phase === 'launch') {
+          fw.x += fw.vx * dt;
+          fw.y += fw.vy * dt;
+          fw.vy -= 13 * dt;
+
+          fw.trail.push({ x: fw.x, y: fw.y, z: fw.z, life: 0.55 });
+
+          // หัวจรวดพลุสว่างชัด (priority = -1.2 เพื่อให้อยู่ด้านหลังต้นไม้เสมอ)
+          plotPoint(buffer, zBuffer, fw.x, fw.y, fw.z, 0, currentTilt, '@', '#ffffff', true, -1.15);
+
+          for (let t = fw.trail.length - 1; t >= 0; t--) {
+            const tr = fw.trail[t];
+            tr.life -= dt;
+            if (tr.life <= 0) {
+              fw.trail.splice(t, 1);
+            } else {
+              const ch = tr.life > 0.35 ? '*' : (tr.life > 0.18 ? '|' : ':');
+              plotPoint(buffer, zBuffer, tr.x, tr.y, tr.z, 0, currentTilt, ch, '#fde047', tr.life > 0.25, -1.3);
+            }
+          }
+
+          if (fw.y >= fw.targetY || fw.vy <= 2) {
+            fw.phase = 'explode';
+            fw.flashLife = 0.28; // แสงแฟลชจ้าตรงจุดศูนย์กลางระเบิด
+            const sparkCount = isMobile ? 115 : 175;
+
+            for (let s = 0; s < sparkCount; s++) {
+              const phi = Math.acos(1 - (2 * (s + 0.5)) / sparkCount);
+              const theta = Math.PI * (1 + Math.sqrt(5)) * s + (Math.random() - 0.5) * 0.25;
+
+              let vx, vy, vz, maxLife, col;
+
+              if (fw.pattern === 'ring') {
+                // พลุวงแหวนดาวเสาร์ + แกนกลางสว่าง
+                const isRing = s < sparkCount * 0.72;
+                if (isRing) {
+                  const ringAngle = (s / (sparkCount * 0.72)) * Math.PI * 2;
+                  const ringSpeed = 16.5 + Math.random() * 2.5;
+                  const tiltRing = 0.42;
+                  vx = Math.cos(ringAngle) * ringSpeed;
+                  vy = Math.sin(ringAngle) * ringSpeed * Math.sin(tiltRing);
+                  vz = Math.sin(ringAngle) * ringSpeed * Math.cos(tiltRing) * 0.35;
+                  col = fw.palette[0];
+                } else {
+                  const coreSpeed = 6.5 + Math.random() * 3.5;
+                  vx = Math.sin(phi) * Math.cos(theta) * coreSpeed;
+                  vy = Math.cos(phi) * coreSpeed;
+                  vz = Math.sin(phi) * Math.sin(theta) * coreSpeed * 0.35;
+                  col = '#fde047';
+                }
+                maxLife = 2.2 + Math.random() * 0.5;
+              } else if (fw.pattern === 'willow') {
+                // พลุต้นหลิวทอง ประกายไฟย้อยยาว
+                const speed = 13.0 + Math.random() * 9.5;
+                vx = Math.sin(phi) * Math.cos(theta) * speed;
+                vy = Math.cos(phi) * speed + 2.5;
+                vz = Math.sin(phi) * Math.sin(theta) * speed * 0.35;
+                col = s % 3 === 0 ? '#ffffff' : '#fde047';
+                maxLife = 2.7 + Math.random() * 0.6;
+              } else {
+                // พลุเบญจมาศขนาดใหญ่ซ้อน 2 ชั้น (Chrysanthemum)
+                const isInner = s % 3 === 0;
+                const speed = isInner
+                  ? (9.5 + Math.random() * 3.5)
+                  : (16.5 + Math.random() * 7.5);
+                vx = Math.sin(phi) * Math.cos(theta) * speed;
+                vy = Math.cos(phi) * speed;
+                vz = Math.sin(phi) * Math.sin(theta) * speed * 0.35;
+                col = isInner ? '#ffffff' : fw.palette[s % fw.palette.length];
+                maxLife = 2.3 + Math.random() * 0.6;
+              }
+
+              fw.sparks.push({
+                x: fw.x,
+                y: fw.y,
+                z: fw.z,
+                vx: vx,
+                vy: vy,
+                vz: vz,
+                life: maxLife,
+                maxLife: maxLife,
+                color: col,
+                history: [] // เก็บเส้นหางของประกายไฟแต่ละเส้น
+              });
+            }
+          }
+        } else {
+          // วาดแสงแฟลชตรงกลางตอนระเบิดใหม่ๆ
+          if (fw.flashLife > 0) {
+            fw.flashLife -= dt;
+            const flashRadius = (0.28 - fw.flashLife) * 18;
+            for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+              plotPoint(
+                buffer,
+                zBuffer,
+                fw.x + Math.cos(a) * flashRadius,
+                fw.y + Math.sin(a) * flashRadius,
+                fw.z,
+                0,
+                currentTilt,
+                '*',
+                '#ffffff',
+                true,
+                -1.1
+              );
+            }
+            plotPoint(buffer, zBuffer, fw.x, fw.y, fw.z, 0, currentTilt, '@', '#ffffff', true, -1.1);
+          }
+
+          let aliveCount = 0;
+          const drag = fw.pattern === 'willow' ? 0.945 : 0.962;
+          const gravity = fw.pattern === 'willow' ? 8.2 : 6.4;
+
+          for (let s = 0; s < fw.sparks.length; s++) {
+            const sp = fw.sparks[s];
+            if (sp.life <= 0) continue;
+
+            // เก็บตำแหน่งก่อนหน้าไว้ทำเส้นหาง (Trail)
+            if (s % 2 === 0) {
+              sp.history.push({ x: sp.x, y: sp.y, z: sp.z });
+              if (sp.history.length > (fw.pattern === 'willow' ? 4 : 2)) {
+                sp.history.shift();
+              }
+            }
+
+            sp.life -= dt;
+            sp.vx *= drag;
+            sp.vy = sp.vy * drag - gravity * dt;
+            sp.vz *= drag;
+
+            sp.x += sp.vx * dt;
+            sp.y += sp.vy * dt;
+            sp.z += sp.vz * dt;
+
+            if (sp.life > 0) {
+              aliveCount++;
+              const ratio = sp.life / sp.maxLife;
+              let ch = '.';
+              if (ratio > 0.72) ch = '@';
+              else if (ratio > 0.48) ch = '*';
+              else if (ratio > 0.24) ch = '+';
+              else ch = '·';
+
+              const twinkle = ratio < 0.35 ? Math.sin(elapsed * 28 + s) > -0.25 : true;
+              if (twinkle) {
+                const col = ratio > 0.82 ? '#ffffff' : sp.color;
+                plotPoint(buffer, zBuffer, sp.x, sp.y, sp.z, 0, currentTilt, ch, col, ratio > 0.28, -1.15);
+
+                // วาดเส้นหางเรืองแสงตามหลังประกายไฟ
+                for (let h = 0; h < sp.history.length; h++) {
+                  const pt = sp.history[h];
+                  plotPoint(
+                    buffer,
+                    zBuffer,
+                    pt.x,
+                    pt.y,
+                    pt.z,
+                    0,
+                    currentTilt,
+                    h === 0 ? '.' : ':',
+                    sp.color,
+                    false,
+                    -1.25
+                  );
+                }
+              }
+            }
+          }
+          if (aliveCount === 0) {
+            fireworks.splice(i, 1);
+          }
         }
       }
     }
@@ -335,12 +561,22 @@
 
     let startTime = performance.now();
     let lastTime = startTime;
+    let nextFireworkTime = 5.6;
 
     function render(now) {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
       const elapsed = (now - startTime) / 1000;
+
+      if (elapsed >= nextFireworkTime) {
+        launchFirework();
+        if (Math.random() > 0.45) {
+          // ยิงลูกที่สองตามติดกันแบบเหลื่อมจังหวะ
+          setTimeout(() => launchFirework(), 280);
+        }
+        nextFireworkTime = elapsed + 2.4 + Math.random() * 2.2;
+      }
 
       angle += manualSpinSpeed * dt;
       currentTilt += (targetTilt - currentTilt) * 0.08;
@@ -418,7 +654,10 @@
         }
       }
 
-      // D. ขบวนซานตาคลอส + ละอองดาวเวทมนตร์
+      // D. พลุ 3D ASCII ขนาดใหญ่ด้านหลังต้นไม้
+      updateAndDrawFireworks(buffer, zBuffer, dt, elapsed, currentTilt);
+
+      // E. ขบวนซานตาคลอส + ละอองดาวเวทมนตร์
       for (let i = santaTrail.length - 1; i >= 0; i--) {
         const p = santaTrail[i];
         p.life -= dt * 0.9;
@@ -432,7 +671,7 @@
       }
       drawSantaSleigh(buffer, zBuffer, elapsed, currentTilt);
 
-      // E. ทิวเขาหิมะไกลๆ
+      // F. ทิวเขาหิมะไกลๆ
       for (let a = 0; a < Math.PI * 2; a += 0.02) {
         const dist = 54;
         const mx = Math.cos(a) * dist;
@@ -458,7 +697,7 @@
         }
       }
 
-      // F. ป่าสนจิ๋วในฉากหลัง
+      // G. ป่าสนจิ๋วในฉากหลัง
       for (const tree of bgTrees) {
         plotPoint(buffer, zBuffer, tree.x, -22, tree.z, angle, currentTilt, '|', '#3f2e21', false, -1.5);
         for (let h = 0; h <= tree.height; h += 0.85) {
@@ -690,46 +929,73 @@
         }
       }
 
-      // 7. กล่องของขวัญรอบฐานต้นไม้
-      if (decorProgress > 0.3) {
+      // 7. กล่องของขวัญรอบฐานต้นไม้ (ค่อยๆ ก่อตัวขึ้นจากพื้นพร้อมแถบสแกนสีขาว '@')
+      if (decorProgress > 0.25) {
         const gifts = [
-          { cx: -11.5, cz: 7.5, size: 3.1, box: '#3b82f6', ribbon: '#fde047' },
-          { cx: 11.5, cz: 6.5, size: 2.9, box: '#ef4444', ribbon: '#ffffff' },
-          { cx: -6.5, cz: -10.5, size: 2.7, box: '#10b981', ribbon: '#fda4af' },
-          { cx: 7.5, cz: -9.5, size: 3.1, box: '#ec4899', ribbon: '#fef08a' }
+          { cx: -11.5, cz: 7.5, size: 3.1, box: '#3b82f6', ribbon: '#fde047', delay: 0.0 },
+          { cx: 11.5, cz: 6.5, size: 2.9, box: '#ef4444', ribbon: '#ffffff', delay: 0.12 },
+          { cx: -6.5, cz: -10.5, size: 2.7, box: '#10b981', ribbon: '#fda4af', delay: 0.24 },
+          { cx: 7.5, cz: -9.5, size: 3.1, box: '#ec4899', ribbon: '#fef08a', delay: 0.36 }
         ];
 
-        for (const g of gifts) {
+        gifts.forEach((g) => {
+          const rawProg = (decorProgress - 0.25 - g.delay * 0.45) / 0.42;
+          const giftRise = Math.max(0, Math.min(1, rawProg));
+          if (giftRise <= 0) return;
+
           const s = g.size;
-          const topY = -22 + s * 1.65;
+          const baseY = -22;
+          const fullTopY = baseY + s * 1.65;
+          const currentTopY = baseY + (fullTopY - baseY) * giftRise;
+
           for (let gx = -s; gx <= s; gx += 0.55) {
-            for (let gy = -22; gy <= topY; gy += 0.55) {
+            for (let gy = baseY; gy <= currentTopY; gy += 0.55) {
               for (let gz = -s; gz <= s; gz += 0.55) {
-                if (
-                  Math.abs(gx) > s - 0.6 ||
-                  Math.abs(gz) > s - 0.6 ||
-                  gy > topY - 0.6
-                ) {
+                const isSideWall = Math.abs(gx) > s - 0.6 || Math.abs(gz) > s - 0.6;
+                const isTopLid = gy > currentTopY - 0.6;
+
+                if (isSideWall || isTopLid) {
                   const isRibbon = Math.abs(gx) < 0.6 || Math.abs(gz) < 0.6;
-                  plotPoint(
-                    buffer,
-                    zBuffer,
-                    g.cx + gx,
-                    gy,
-                    g.cz + gz,
-                    angle,
-                    currentTilt,
-                    isRibbon ? '#' : '%',
-                    isRibbon ? g.ribbon : g.box,
-                    isRibbon,
-                    1.6
-                  );
+                  const isScanningTop = isTopLid && giftRise < 1;
+
+                  if (isScanningTop) {
+                    plotPoint(
+                      buffer,
+                      zBuffer,
+                      g.cx + gx,
+                      gy,
+                      g.cz + gz,
+                      angle,
+                      currentTilt,
+                      '@',
+                      '#ffffff',
+                      true,
+                      2.1
+                    );
+                  } else {
+                    plotPoint(
+                      buffer,
+                      zBuffer,
+                      g.cx + gx,
+                      gy,
+                      g.cz + gz,
+                      angle,
+                      currentTilt,
+                      isRibbon ? '#' : '%',
+                      isRibbon ? g.ribbon : g.box,
+                      isRibbon,
+                      1.6
+                    );
+                  }
                 }
               }
             }
           }
-          plotPoint(buffer, zBuffer, g.cx, topY + 0.7, g.cz, angle, currentTilt, '&', g.ribbon, true, 1.8);
-        }
+
+          if (giftRise >= 0.96) {
+            plotPoint(buffer, zBuffer, g.cx, fullTopY + 0.7, g.cz, angle, currentTilt, '&', g.ribbon, true, 1.8);
+          }
+        });
       }
 
       // 8. เรนเดอร์ลง Canvas เต็มพื้นที่หน้าจอ
@@ -791,7 +1057,7 @@
 
       const hint = isMobile
         ? "[DRAG / TAP]"
-        : "[MOVE: SPIN/TILT]  [CLICK: PULSE]";
+        : "[MOVE: SPIN/TILT]  [CLICK: FIREWORK]";
       ctx.fillStyle = '#475569';
       ctx.fillText(hint, Math.max(2, COLS - hint.length - 2) * cellW, (ROWS - 1.0) * cellH);
 
